@@ -250,4 +250,8 @@ class Config:
             old {str} -- Old name of the frame
             new {str} -- New name for the frame
         """
+        # BM_FRAME_RENAME_GUARD: the GUI fires this on every keystroke; do not crash
+        # if the old name is not (or no longer) a key of the layout.
+        if old == new or old not in self.layout:
+            return
         self.layout[new] = self.layout.pop(old)
