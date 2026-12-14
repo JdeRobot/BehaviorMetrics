@@ -35,6 +35,30 @@ __license__ = 'GPLv3'
 ROS_VERSION = os.environ.get('ROS_VERSION', 'None')
 USE_ROS = ROS_VERSION in ('1', '2')
 
+# BM_WORLD_RESET: if a previous session left the CARLA world in synchronous mode and the
+# map is already loaded, load_world_if_different() does not reset the settings and the
+# world generator + controller never get a tick (server RAM grows until it is killed).
+# Host/port can be changed with BM_CARLA_HOST / BM_CARLA_PORT.
+def _bm_reset_world_async():
+    """Switch the CARLA world back to asynchronous mode (only if it is synchronous)."""
+    if USE_ROS:  # BM_ROS_GUARD: Python API mode only, with ROS do nothing
+        return
+    try:
+        import carla
+        host = os.environ.get("BM_CARLA_HOST", "localhost")
+        port = int(os.environ.get("BM_CARLA_PORT", "2000"))
+        client = carla.Client(host, port)
+        client.set_timeout(20.0)
+        settings = client.get_world().get_settings()
+        if settings.synchronous_mode:
+            settings.synchronous_mode = False
+            settings.fixed_delta_seconds = None
+            client.get_world().apply_settings(settings)
+            logger.info("CARLA world was in synchronous mode: reset to asynchronous before launching the generator")
+    except Exception as e:
+        logger.warning("Could not check/reset the CARLA world mode: {}".format(e))
+
+
 def launch_env(launch_file, random_spawn_point=False, carla_simulator=False,
                config_spawn_point=None, config_town=None):
     """Launch the environment according to ROS version or Python API mode."""
@@ -72,6 +96,8 @@ def launch_env(launch_file, random_spawn_point=False, carla_simulator=False,
                                      )
                 logger.info("CARLA server started (Python API)")
                 time.sleep(10)
+
+            _bm_reset_world_async()  # BM_WORLD_RESET
 
             # lanzar generador del mundo
 
