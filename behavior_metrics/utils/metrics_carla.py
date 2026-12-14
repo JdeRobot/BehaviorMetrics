@@ -1581,6 +1581,11 @@ def build_json_summary(experiment_metrics: dict, extras: dict = None) -> dict:
         "suddenness_distance_steer_per_km",
         "suddenness_distance_brake_command_per_km",
         "suddenness_distance_speed_per_km",
+        "right_lane_percentage",
+        "off_driving_lane_percentage",
+        "steering_zero_crossings",
+        "steering_zero_crossings_per_second",
+        "steering_zero_crossings_deadband",
         "experiment_model",
         "carla_map",
         "starting_point",
@@ -1607,6 +1612,76 @@ def save_json_summary(json_path: str, summary: dict):
 
 
 # --- BACKEND PYTHON API (CSV) ---
+
+
+# BM_LANE_TIME_WEIGHT: lane percentages weighted by simulated time
+def _lane_time_weights(df):
+    """Seconds covered by each row, or None if there is no usable time information.
+
+    Uses the time_stamp column (simulated seconds). Each row weighs the interval to
+    the next row; the last row weighs the median step. Non-increasing or non-finite
+    steps count as 0 s. Returns None when time_stamp is missing or does not advance,
+    so the caller can fall back to the plain share of rows.
+    """
+    if "time_stamp" not in df.columns or len(df) < 2:
+        return None
+    t = pd.to_numeric(df["time_stamp"], errors="coerce").to_numpy(dtype=float)
+    dt = np.diff(t)
+    dt = np.where(np.isfinite(dt) & (dt > 0), dt, 0.0)
+    if dt.sum() <= 0:
+        return None
+    return np.append(dt, np.median(dt[dt > 0]))
+
+
+def _lane_percentage(values, weights):
+    """Percentage of simulated time with values == 1 (row share if weights is None)."""
+    if weights is None:
+        return float(100.0 * values.mean())
+    return float(100.0 * np.sum(values * weights) / weights.sum())
+
+
+def get_lane_and_steering_metrics(df, experiment_metrics):
+    """Lane keeping and steering stability metrics from the Python API CSV.
+
+    - right_lane_percentage: percentage of simulated time with in_right_lane == 1.
+    - off_driving_lane_percentage: percentage of simulated time with on_driving_lane == 0.
+      Each row is weighted by the interval to the next row (time_stamp) and the last
+      row by the median step. If time_stamp is missing or does not advance, the
+      plain share of rows is used.
+    - steering_zero_crossings: sign changes of the applied steering, ignoring
+      values with |steer| < deadband (BM_STEER_DEADBAND, default 0.02), so that
+      small noise around zero does not count as a crossing.
+    - steering_zero_crossings_per_second: crossings / experiment_total_simulated_time.
+    """
+    try:
+        deadband = float(os.environ.get("BM_STEER_DEADBAND", "0.02"))
+    except ValueError:
+        deadband = 0.02
+
+    if "in_right_lane" in df.columns and len(df) > 0:
+        dt = _lane_time_weights(df)  # BM_LANE_TIME_WEIGHT
+        in_right = pd.to_numeric(df["in_right_lane"], errors="coerce").fillna(0).to_numpy()
+        experiment_metrics["right_lane_percentage"] = _lane_percentage(in_right, dt)
+        if "on_driving_lane" in df.columns:
+            on_lane = pd.to_numeric(df["on_driving_lane"], errors="coerce").fillna(0).to_numpy()
+            experiment_metrics["off_driving_lane_percentage"] = float(
+                100.0 - _lane_percentage(on_lane, dt)
+            )
+    else:
+        # CSV recorded before these columns existed
+        experiment_metrics["right_lane_percentage"] = None
+
+    steer = pd.to_numeric(df["steer"], errors="coerce").fillna(0.0).to_numpy()
+    signs = np.where(np.abs(steer) >= deadband, np.sign(steer), 0.0)
+    firm = signs[signs != 0]
+    crossings = int(np.count_nonzero(firm[1:] != firm[:-1])) if len(firm) > 1 else 0
+    duration = float(experiment_metrics.get("experiment_total_simulated_time", 0.0) or 0.0)
+    experiment_metrics["steering_zero_crossings"] = crossings
+    experiment_metrics["steering_zero_crossings_per_second"] = (
+        crossings / duration if duration > 0 else 0.0
+    )
+    experiment_metrics["steering_zero_crossings_deadband"] = deadband
+    return experiment_metrics
 
 
 def get_metrics_python_api(
@@ -1721,6 +1796,7 @@ def get_metrics_python_api(
 
 
     experiment_metrics.setdefault("percentage_completed", 0.0)
+    get_lane_and_steering_metrics(df, experiment_metrics)
     experiment_metrics.setdefault(
         "effective_completed_distance", experiment_metrics["completed_distance"]
     )
