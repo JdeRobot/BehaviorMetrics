@@ -143,6 +143,37 @@ class ControllerCarla:
         recording {bool} -- Flag to determine if a rosbag is being recorded
     """
 
+    # BM_VEHICLE_WAIT_TIMEOUT: bounded wait for the ego vehicle
+    @staticmethod
+    def _bm_wait_deadline():
+        """Deadline (time.time()) for the vehicle wait loops, or None to wait forever.
+
+        Environment variable BM_VEHICLE_WAIT_TIMEOUT: seconds (default 120). 0 = no limit (previous behaviour).
+        """
+        if USE_ROS:  # BM_ROS_GUARD: with ROS keep the previous behaviour (no limit)
+            return None
+        try:
+            seconds = float(os.environ.get("BM_VEHICLE_WAIT_TIMEOUT", "120"))
+        except ValueError:
+            seconds = 120.0
+        return time.time() + seconds if seconds > 0 else None
+
+    def _bm_check_wait(self, deadline, what):
+        """Raise a RuntimeError if the deadline of a wait loop has passed."""
+        if deadline is None or time.time() < deadline:
+            return
+        sync = False
+        try:
+            sync = self.world.get_settings().synchronous_mode
+        except Exception:
+            pass
+        hint = (
+            " The CARLA world is in synchronous mode (maybe left by a previous session): in that mode a newly"
+            " spawned actor does not appear until the world ticks. Restart the CARLA server or switch the world"
+            " back to asynchronous mode and try again."
+        ) if sync else ""
+        raise RuntimeError("Timed out waiting for {} in the CARLA world.{}".format(what, hint))
+
     def __init__(self, node):
         """Constructor of the class."""
         # pass
@@ -172,13 +203,17 @@ class ControllerCarla:
         time.sleep(10)  # takes a few second for the correct map to finish loading
         self.carla_map = self.world.get_map()
 
+        _bm_deadline = self._bm_wait_deadline()  # BM_VEHICLE_WAIT_TIMEOUT
         while len(self.world.get_actors().filter("vehicle.*")) == 0:
+            self._bm_check_wait(_bm_deadline, "a vehicle")  # BM_VEHICLE_WAIT_TIMEOUT
             logger.info("Waiting for vehicles!")
             time.sleep(1)
         ego_vehicle_role_name = "ego_vehicle"
         self.ego_vehicle = None
 
+        _bm_deadline = self._bm_wait_deadline()  # BM_VEHICLE_WAIT_TIMEOUT
         while self.ego_vehicle is None:
+            self._bm_check_wait(_bm_deadline, "a vehicle with role_name 'ego_vehicle'")  # BM_VEHICLE_WAIT_TIMEOUT
             for vehicle in self.world.get_actors().filter("vehicle.*"):
                 if vehicle.attributes.get("role_name") == ego_vehicle_role_name:
                     self.ego_vehicle = vehicle
