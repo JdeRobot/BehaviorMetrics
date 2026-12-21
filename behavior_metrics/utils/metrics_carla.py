@@ -51,6 +51,21 @@ def circuit_distance_completed(checkpoints, lap_point):
     return diameter
 
 
+def _safety_events(data_by_topic, event_times):
+    topic = "/carla/ego_vehicle/collision"
+    if topic not in data_by_topic:
+        topic = "carla/ego_vehicle/collision"
+    collisions = [
+        {"Time": timestamp, "other_actor_id": msg.other_actor_id}
+        for msg, timestamp in zip(data_by_topic.get(topic, []), event_times.get(topic, []))
+    ]
+    lanes = [
+        {"Time": timestamp}
+        for timestamp in event_times.get("/carla/ego_vehicle/lane_invasion", [])
+    ]
+    return collisions, lanes
+
+
 def get_metrics(
     experiment_metrics,
     experiment_metrics_bag_filename,
@@ -97,12 +112,21 @@ def get_metrics(
             # data_by_topic = {topic: [] for topic in topic_types.keys()}
             data_by_topic = {topic: [] for topic in topic_types}
 
+            event_times = {
+                "/carla/ego_vehicle/odometry": [],
+                "/carla/ego_vehicle/collision": [],
+                "carla/ego_vehicle/collision": [],
+                "/carla/ego_vehicle/lane_invasion": [],
+            }
             while bag_reader.has_next():
                 topic, data, t = bag_reader.read_next()
                 msg_type_str = topic_types[topic]
                 msg_type = get_message(msg_type_str)
                 msg = deserialize_message(data, msg_type)
                 data_by_topic[topic].append(msg)
+                if topic in event_times:
+                    # Match safety events to odometry on the same bag clock.
+                    event_times[topic].append(t / 1e9)
 
             print("Topics in bag:", list(data_by_topic.keys()))
             csv_files = data_by_topic
@@ -131,12 +155,12 @@ def get_metrics(
 
     odometry_msgs = data_by_topic["/carla/ego_vehicle/odometry"]
     checkpoints = []
-    for msg in odometry_msgs:
+    for msg, timestamp in zip(odometry_msgs, event_times["/carla/ego_vehicle/odometry"]):
         checkpoints.append(
             {
                 "pose.pose.position.x": msg.pose.pose.position.x,
                 "pose.pose.position.y": msg.pose.pose.position.y,
-                "Time": 0,
+                "Time": timestamp,
             }
         )
     dataframe_pose = pd.DataFrame(checkpoints)
@@ -164,26 +188,7 @@ def get_metrics(
     seconds_start = start_clock["clock.secs"]
     seconds_end = clock_points[len(clock_points) - 1]["clock.secs"]
 
-    collision_points = []
-    if "carla/ego_vehicle/collision" in data_by_topic:
-        dataframe_collision = pd.DataFrame(
-            [
-                {"Time": i}
-                for i, msg in enumerate(data_by_topic["carla/ego_vehicle/collision"])
-            ]
-        )
-        collision_points = dataframe_collision.to_dict("records")
-
-    if "/carla/ego_vehicle/lane_invasion" in data_by_topic:
-        dataframe_lane_invasion = pd.DataFrame(
-            [
-                {"Time": i}
-                for i, msg in enumerate(
-                    data_by_topic["/carla/ego_vehicle/lane_invasion"]
-                )
-            ]
-        )
-        lane_invasion_points = dataframe_lane_invasion.to_dict("records")
+    collision_points, lane_invasion_points = _safety_events(data_by_topic, event_times)
 
     speedometer_points = []
     dataframe_speedometer = pd.DataFrame(
