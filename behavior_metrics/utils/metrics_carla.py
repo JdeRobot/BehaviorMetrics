@@ -517,7 +517,7 @@ def get_collisions(experiment_metrics, collision_points, df_checkpoints):
         dist = (point_2 - point_1) ** 2
         dist = np.sum(dist, axis=0)
         dist = np.sqrt(dist)
-        if dist > 1:
+        if not collisions_checkpoints_different or dist > 1:
             collisions_checkpoints_different.append(collision_point)
             collisions_actors_different.append(point["other_actor_id"])
         previous_collisions_checkpoints_x, previous_collisions_checkpoints_y = (
@@ -552,7 +552,9 @@ def get_lane_invasions(experiment_metrics, lane_invasion_points, df_checkpoints)
         dist = (point_2 - point_1) ** 2
         dist = np.sum(dist, axis=0)
         dist = np.sqrt(dist)
-        if dist > 1 and point["Time"] - previous_time > 0.5:
+        if not lane_invasion_checkpoints_different or (
+            dist > 1 and point["Time"] - previous_time > 0.5
+        ):
             lane_invasion_checkpoints_different.append(lane_invasion_point)
         previous_time = point["Time"]
         previous_lane_invasion_checkpoints_x, previous_lane_invasion_checkpoints_y = (
