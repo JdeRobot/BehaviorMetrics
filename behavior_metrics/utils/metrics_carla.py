@@ -267,22 +267,20 @@ def get_metrics(
 
 
 def get_completed_laps(checkpoints, starting_point):
-    points_to_start_count = 50
     completed_laps = 0
-    for x, checkpoint in enumerate(checkpoints):
-        if points_to_start_count > 0:
-            points_to_start_count -= 1
-        else:
-            point_1 = np.array(
-                [checkpoint["pose.pose.position.x"], checkpoint["pose.pose.position.y"]]
-            )
-            point_2 = np.array([starting_point[0], starting_point[1]])
-            dist = (point_2 - point_1) ** 2
-            dist = np.sum(dist, axis=0)
-            dist = np.sqrt(dist)
-            if dist < 0.5:
-                completed_laps += 1
-                points_to_start_count = 50
+    last_crossing = -1
+    was_at_start = True
+    for index, checkpoint in enumerate(checkpoints):
+        distance = math.hypot(
+            checkpoint["pose.pose.position.x"] - starting_point[0],
+            checkpoint["pose.pose.position.y"] - starting_point[1],
+        )
+        at_start = distance < 0.5
+        # Keep the 50-sample cooldown, but only count entries into the start zone.
+        if at_start and not was_at_start and index - last_crossing > 50:
+            completed_laps += 1
+            last_crossing = index
+        was_at_start = at_start
 
     return completed_laps
 
