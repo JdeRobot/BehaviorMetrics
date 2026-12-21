@@ -1540,6 +1540,10 @@ def get_distance_other_vehicle(experiment_metrics, checkpoints, checkpoints_2):
 # Python API
 def _na_json(v):
     try:
+        if isinstance(v, np.integer):
+            return int(v)
+        if isinstance(v, np.floating):
+            v = float(v)
         if v is None:
             return "N/A"
         if isinstance(v, float) and (math.isnan(v) or math.isinf(v)):
