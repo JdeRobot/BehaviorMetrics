@@ -1697,7 +1697,8 @@ def get_metrics_python_api(
     ]
 
     # Invasiones de carril (cadena no vacía)
-    lane_idx = df.index[df["lane_invasion"].astype(str).str.strip() != ""]
+    lane_events = df["lane_invasion"].dropna().astype(str).str.strip()
+    lane_idx = lane_events[lane_events != ""].index
     experiment_metrics["lane_invasions"] = int(len(lane_idx))
 
     # Per-km (evita división por cero)
@@ -1752,7 +1753,6 @@ def get_metrics_python_api(
             for i in collisions_idx
         ]
 
-        lane_idx = df.index[df["lane_invasion"].astype(str).str.strip() != ""].tolist()
         lane_invasion_checkpoints = [
             {
                 "pose.pose.position.x": float(df.at[i, "x"]),
