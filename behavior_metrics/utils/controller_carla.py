@@ -738,6 +738,16 @@ class ControllerCarla:
 
         w = self.world.get_weather()
 
+        # Consume the latest callbacks once. A callback arriving after this
+        # snapshot belongs to the next sample, even if the CSV write is slow.
+        with self.csv_lock:
+            impulse = self._last_collision_impulse
+            actor = self._last_collision_with
+            lane = self._last_lane_invasion
+            self._last_collision_impulse = 0.0
+            self._last_collision_with = ""
+            self._last_lane_invasion = ""
+
         return [
             ts,
             frame,
@@ -757,9 +767,9 @@ class ControllerCarla:
             getattr(ctrl, "brake", 0.0),
             bool(getattr(ctrl, "reverse", False)),
             getattr(ctrl, "gear", 0),
-            self._last_collision_impulse,
-            self._last_collision_with,
-            self._last_lane_invasion,
+            impulse,
+            actor,
+            lane,
             w.cloudiness,
             w.precipitation,
             w.wetness,
@@ -773,6 +783,9 @@ class ControllerCarla:
         self.csv_headers = self._metrics_headers()
         with self.csv_lock:
             self.csv_file = open(self.csv_path, "w", buffering=1)  # line buffered
+            self._last_collision_impulse = 0.0
+            self._last_collision_with = ""
+            self._last_lane_invasion = ""
             self.csv_file.write(",".join(self.csv_headers) + "\n")
         logger.info(f"CSV metrics at: {self.csv_path}")
 
@@ -835,8 +848,9 @@ class ControllerCarla:
         if not self:
             return
         imp = event.normal_impulse
-        self._last_collision_impulse = math.sqrt(imp.x**2 + imp.y**2 + imp.z**2)
-        self._last_collision_with = event.other_actor.type_id
+        with self.csv_lock:
+            self._last_collision_impulse = math.sqrt(imp.x**2 + imp.y**2 + imp.z**2)
+            self._last_collision_with = event.other_actor.type_id
 
     @staticmethod
     def _on_lane_invasion(weak_self, event):
@@ -844,4 +858,5 @@ class ControllerCarla:
         if not self:
             return
         marks = [str(x.type).split(".")[-1] for x in event.crossed_lane_markings]
-        self._last_lane_invasion = "|".join(marks)
+        with self.csv_lock:
+            self._last_lane_invasion = "|".join(marks)
